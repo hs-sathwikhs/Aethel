@@ -2,68 +2,68 @@
 
 **Version control and provenance for LoRA adapters.**
 
-Aethel versions small model adapters against a pinned base-model revision. It provides local
-history, held-out evaluation, effective-update comparison, verified Hub sharing, IPFS mirrors,
-and independent verification of commit inclusion against EVM checkpoints.
+Aethel records adapter snapshots, training settings, and evaluation results against a pinned
+base-model revision. Use the CLI to branch experiments, compare effective LoRA weight updates,
+and share hash-verified history through a self-hosted Hub.
 
-The base weights are referenced rather than stored. Adapter sizes depend on the model and LoRA
-configuration; the two recorded DistilBERT experiments each contain about 2.54 MiB of adapter weights.
+## Quick start
 
-## Install
-
-Python 3.10 or newer is required. From this checkout, create and activate a virtual environment,
-then install the parts you need:
+Use Python 3.10 or newer. From the checkout root, create a virtual environment and install the
+CLI and Hub.
 
 ```bash
-python -m pip install -e .                       # CLI, versioning, push, clone, pull
-python -m pip install -e '.[ml]'                  # training, evaluation, adapter comparison
-python -m pip install -e '.[hub,provenance]'       # Hub server and checkpoint/IPFS operations
-python -m pip install -e '.[dev]'                 # tests and lint
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[hub]'
 ```
 
-The Hub and ML packages are optional for clients that only retrieve or inspect repositories.
-`scripts/dev.sh` and `scripts/dev.ps1` set up the base, development, and Hub dependencies.
-
-## Use
-
-Prepare a CSV dataset and YAML config as described in the [user guide](docs/guide.md), then:
+Seed a sample repository and start the Hub locally.
 
 ```bash
-aethel init --model distilbert/distilbert-base-uncased
-aethel train --config train_yaml/sst2_config.yaml
-aethel eval --json
-aethel commit -m "SST-2 baseline" --require-evaluation
+python scripts/seed_demo.py --dir .demo/quickstart
+AETHEL_HUB_HOST=127.0.0.1 AETHEL_HUB_DATA=.demo/quickstart/hub-data python -m hub
+```
+
+Open `http://127.0.0.1:8000` to browse the sample history. The sample uses synthetic adapter
+bytes and metrics. In a second terminal, activate the same environment from the checkout root,
+then clone the sample and verify its local objects.
+
+```bash
+aethel clone sentiment-lora .demo/sentiment-copy --remote http://127.0.0.1:8000
+cd .demo/sentiment-copy
 aethel log
 aethel fsck
 ```
 
-Run `python -m hub` in another terminal and share the repository:
+Use a fresh demo directory and clone destination when repeating the quick start.
 
-```bash
-aethel push --repo sentiment --remote http://127.0.0.1:8000
-aethel clone sentiment teammate-copy --remote http://127.0.0.1:8000
-cd teammate-copy
-aethel pull
-```
+## Install options
 
-Clone requires a new destination and verifies all published history. Pull advances the current
-branch by fast-forward and protects uncommitted work. Base weights and source datasets are
-separate downloads. Use the shared Hub's reachable address when working on another machine.
+| Install | Use |
+| --- | --- |
+| `python -m pip install -e .` | CLI for local history and Hub transfers |
+| `python -m pip install -e '.[hub]'` | Hub server and dashboard |
+| `python -m pip install -e '.[ml]'` | Training, held-out evaluation, and adapter comparison |
+| `python -m pip install -e '.[provenance]'` | EVM checkpoint publishing and verification |
+
+## Architecture
+
+- The CLI stores SHA-256-addressed blobs, trees, and commits in `.aethel/`. Each commit records its base revision and at most one parent. [CLI and storage](aethel/)
+- The Hub validates published histories, advances branch tips by fast-forward, and appends accepted commits to a Merkle log. Its dashboard displays history, metrics, and proofs. [Hub](hub/)
+- A separate worker mirrors adapter blobs to IPFS and publishes log checkpoints. Independent verifiers check commit inclusion against a trusted chain, contract, and log ID. [Checkpoint contract](contracts/AethelCheckpoint.sol)
 
 ## Documentation
 
-Start at the [documentation index](docs/README.md) for scope, validation, and the reading order. The focused guides are:
+- Train an adapter from a CSV dataset, evaluate it, and publish it to a Hub. [User guide](docs/guide.md)
+- Deploy a Hub, verify checkpoints, and recover deployment data. [Hub operations](docs/operations.md)
 
-| Document | Contents |
-|---|---|
-| [User guide](docs/guide.md) | Setup, commands, evaluation, sharing, demo, troubleshooting |
-| [Architecture](docs/architecture.md) | Storage schemas, algorithms, concurrency, trust boundaries |
-| [Operations](docs/operations.md) | Hub configuration, IPFS, checkpoints, deployment, recovery |
-| [Development](docs/development.md) | Source layout, team workflow, tests, packaging, assets |
-| [Team explainer](docs/aethel-explainer.html) | Standalone illustrated reference for the team and project guide |
-| [Evidence](docs/evidence/README.md) | Measured results, public receipts, and validation record |
+## Development
 
-Aethel supports a single-team adapter workflow. Adapter merging, multi-parent history,
-automatic reproduction, and multi-user platform administration are outside its supported scope.
-Hash checks establish content integrity; checkpoints establish inclusion in a recorded history.
-Neither proves honest training or model quality.
+```bash
+python -m pip install -e '.[dev,hub]'
+python -m pytest tests/
+ruff check .
+```
+
+See the dependency sets for training tests, coverage, and contract artifact builds in the
+[CI workflow](.github/workflows/ci.yml).

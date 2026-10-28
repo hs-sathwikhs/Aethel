@@ -1,20 +1,15 @@
 # User guide
 
-For the current scope, see the [documentation index](README.md). These examples use a shell
-with the project's virtual environment activated and run from the checkout root unless noted.
-On Windows, use `.venv\Scripts\Activate.ps1` instead of `source .venv/bin/activate`.
+Run these commands from the checkout root with the virtual environment active. On Windows,
+activate it with `.venv\Scripts\Activate.ps1`. [Project setup](../README.md#quick-start)
 
-## Setup and data
+## Install training dependencies and prepare data
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -e '.[dev,hub,ml]'
+python -m pip install -e '.[ml]'
 ```
 
-The base installation works without torch or FastAPI for local versioning and Hub retrieval.
-`[ml]` adds training/evaluation/comparison; `[hub]` runs the server; `[provenance]` adds EVM
-verification. CUDA-only quantization dependencies live in the optional `[gpu]` extra.
+Install the optional `[gpu]` extra for CUDA quantization.
 
 For the supplied classification examples, download the demo datasets once:
 
@@ -68,7 +63,7 @@ package versions, device, precision, base revision, initialization, and its data
 ## Train, evaluate, and commit
 
 ```bash
-aethel init --model distilbert/distilbert-base-uncased --author "Team member"
+aethel init --model distilbert/distilbert-base-uncased
 aethel train --config train_yaml/sst2_config.yaml
 aethel eval --json
 aethel commit -m "SST-2 baseline" --require-evaluation
@@ -129,22 +124,13 @@ training quality, or safe merge compatibility. Adapter merging is outside the su
 
 ## Publish, clone, and pull
 
-Start the Hub in a separate terminal:
-
-```bash
-python -m hub
-```
-
-The default listener is `0.0.0.0:8000`; browse `http://127.0.0.1:8000`. The default store is
-`./hub-data`, relative to the server's working directory. Use `AETHEL_HUB_DATA` with an absolute
-path when launching it from different directories. [Operations](operations.md) covers tokens
-and server configuration.
+These examples use a running Hub at `http://127.0.0.1:8000`. [Hub setup](operations.md#run-a-hub)
 
 ```bash
 aethel push --repo sentiment --remote http://127.0.0.1:8000 --dry-run
 aethel push --repo sentiment --remote http://127.0.0.1:8000
-aethel clone sentiment teammate-copy --remote http://127.0.0.1:8000
-cd teammate-copy
+aethel clone sentiment sentiment-copy --remote http://127.0.0.1:8000
+cd sentiment-copy
 aethel fsck
 aethel pull
 ```
@@ -158,8 +144,8 @@ Clone downloads **all published branches and their entire history** into a new d
 It refuses existing directories, files, and symlinks, including empty directories. The default
 destination is the repository name. It restores `main` or the only branch; use `--branch <name>`
 if there is no unambiguous default or to select another branch. All history must use the same
-pinned base. `--author` chooses the identity for future local commits, not the authorship of
-received commits. The Hub must serve the raw-object endpoint introduced with clone/pull.
+pinned base. `--author` sets the author for future local commits. Get base weights and source
+datasets separately for training or evaluation.
 
 Clone saves `hub_url` and `hub_repo`, never a token. Later push/pull URL selection is:
 `--remote`, then `AETHEL_HUB_URL`, then the saved URL, then `http://127.0.0.1:8000`.
@@ -174,44 +160,7 @@ current branch; checkout another branch before pulling it. There is no force-pul
 Interrupted transfers reuse verified objects on retry; a failed final ref update restores
 the old workspace.
 
-Base weights and source datasets are not cloned. IPFS mirrors contain adapter blobs rather
-than complete repositories. Hash-verified retrieval and independent checkpoint verification
-are distinct operations; see [Operations](operations.md#independent-verification).
-
-## Command map
-
-| Command | Purpose |
-|---|---|
-| `init`, `train`, `commit` | Pin a base, stage an adapter, record a snapshot |
-| `branch`, `checkout`, `log`, `status` | Navigate history and inspect local state |
-| `fsck` | Verify stored bytes, dependencies, refs, detached HEAD, and reachability |
-| `eval`, `diff` | Evaluate a recorded split and compare committed adapters |
-| `push`, `clone`, `pull` | Share history with a Hub |
-| `provenance` | Mirror, anchor, inspect, and independently verify; see Operations |
-
-Use `aethel <command> --help` for the complete flags. The running Hub's `/api` page is the
-maintained REST reference; `/openapi.json` is the machine-readable schema.
-
-## Demonstration without training
-
-For a disposable dashboard and retrieval rehearsal:
-
-```bash
-python scripts/seed_demo.py --dir .demo/rehearsal
-AETHEL_HUB_DATA=.demo/rehearsal/hub-data python -m hub
-```
-
-In PowerShell, set `$env:AETHEL_HUB_DATA` before starting the Hub. The seed script uses the
-real Hub API but generates synthetic adapter bytes and invented metrics. Those files can
-exercise storage, history, proofs, clone, and pull; they are not trained models or evaluation
-evidence. It refuses an existing destination unless explicitly forced. Choose a fresh path
-instead of overwriting a useful demo store.
-
-For the recorded real-data experiment, use the preparation/serving instructions in
-[Operations](operations.md#run-the-prepared-demonstration) and the receipts in [Evidence](evidence/README.md).
-To exercise the complete sharing workflow, publish a new commit after cloning and observe the
-clone fast-forwarding on pull. Rehearse dirty-workspace and divergent-history refusals in disposable copies. Do not
-corrupt the saved public-evidence store for a live demonstration.
+Use `aethel <command> --help` for the full command flags.
 
 ## Troubleshooting
 
@@ -221,9 +170,8 @@ corrupt the saved public-evidence store for a live demonstration.
 | Dataset missing or manifest mismatch | Restore the original input at its recorded path; do not rewrite stored results to hide a mismatch. |
 | Workspace has uncommitted changes | Commit or deliberately restore the work. Pull has no discard override. |
 | Detached HEAD | Checkout an existing branch or create one at the desired commit. |
-| Diverged histories | Preserve both experiments on branches; choose which one to present. Automatic merging is outside scope. |
+| Diverged histories | Preserve both experiments by publishing one history under a new branch name. |
 | Hub unreachable or token rejected | Check the listener, URL, network access, and `AETHEL_HUB_TOKEN`. |
 | Clone object route returns 404 | Confirm the repository/object exists and the Hub includes the clone/pull raw-object API. |
 | Missing or corrupt objects | Run `fsck`, recover a verified original or retry transfer. Do not change the digest to match corrupted bytes. |
-| Lock or `workspace.backup` remains after interruption | Stop the relevant writer, inspect preserved work, and follow [recovery](operations.md#retry-and-recovery-behavior). |
-| Hub appears empty after restart | Confirm `AETHEL_HUB_DATA` resolves to the original store. |
+| Interrupted workspace replacement | Preserve `.aethel/workspace.backup` before retrying. Clear a stale lock after confirming its owner has exited. |
