@@ -8,6 +8,7 @@ The detached-HEAD guard is preserved from the original implementation
 (commands/commit.py:315-329).
 """
 
+import os
 from datetime import datetime, timezone
 
 import typer
@@ -173,3 +174,10 @@ def run_commit(message: str, require_evaluation: bool = False) -> None:
 
     console.print(f"[bold green]Committed[/bold green] [white]{short(commit_hash)}[/white]")
     console.print(f"Branch: [cyan]{repo.refs.require_attached_branch()}[/cyan]")
+    if training_info.get("mlflow_run_id") and os.getenv("MLFLOW_TRACKING_URI"):
+        try:
+            from mlflow import MlflowClient
+
+            MlflowClient().set_tag(training_info["mlflow_run_id"], "aethel.commit", commit_hash)
+        except Exception as exc:
+            err_console.print(f"Snapshot saved. MLflow link pending: {exc}", markup=False)

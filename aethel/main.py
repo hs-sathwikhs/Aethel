@@ -43,6 +43,28 @@ app.add_typer(provenance.app, name="provenance", help="Operate IPFS mirrors and 
 
 
 @app.command()
+def promote(target: str, name: str = typer.Option("aethel-sst2", "--name")):
+    """Register a quality-gated snapshot as a numbered MLflow version."""
+    import sys
+    from contextlib import redirect_stdout
+
+    from aethel.core.errors import AethelError
+
+    try:
+        from aethel.release import promote as register
+    except ImportError as exc:
+        typer.echo("Promotion needs pip install -e '.[ml,release]'", err=True)
+        raise typer.Exit(1) from exc
+    try:
+        with redirect_stdout(sys.stderr):
+            model = register(target, name)
+    except (AethelError, ValueError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"{model.version}")
+
+
+@app.command()
 def status():
     """Show the current branch and workspace state."""
     log.run_status()

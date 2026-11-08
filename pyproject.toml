@@ -40,6 +40,7 @@ ml = [
     "accelerate>=0.34,<2.0",
     "scikit-learn>=1.4,<2.0",
 ]
+release = ["mlflow==3.18.0", "prometheus-client>=0.20,<1"]
 # CUDA-only. Never in base: it breaks CPU and macOS installs outright.
 gpu = ["bitsandbytes>=0.43,<1.0"]
 provenance = ["web3>=7.0,<8.0"]

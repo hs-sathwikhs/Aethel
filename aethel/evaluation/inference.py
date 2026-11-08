@@ -8,7 +8,7 @@ from transformers import (
 )
 
 
-def load_model_for_evaluation(adapter_path: Path):
+def load_model_for_evaluation(adapter_path: Path, *, base_path: str | None = None):
     """
     Load the base sequence-classification model and attach
     the trained LoRA adapter.
@@ -24,7 +24,7 @@ def load_model_for_evaluation(adapter_path: Path):
     with open(training_info_path, encoding="utf-8") as f:
         training_info = json.load(f)
 
-    model_id = training_info["model_id"]
+    model_id = base_path or training_info["model_id"]
     if training_info.get("task_type") != "SEQ_CLS":
         raise ValueError("Only sequence-classification adapters can be evaluated")
     revision_hash = training_info.get("revision_sha") or training_info.get("revision_hash")

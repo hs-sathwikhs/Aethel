@@ -2,6 +2,7 @@
 
 import json
 import math
+import os
 import platform
 import shutil
 from datetime import datetime, timezone
@@ -231,6 +232,13 @@ def run_training(config_path: str, allow_stub: bool = False, force: bool = False
                 console.print(f"Validation accuracy: {metrics['accuracy']:.4f}; macro-F1: {metrics['macro_f1']:.4f}; samples: {metrics['sample_count']}")
             else:
                 info["evaluation"] = {"status": "skipped", "reason": "synthetic training data", "current": None}
+            if os.getenv("MLFLOW_TRACKING_URI"):
+                try:
+                    from aethel.tracking import track
+
+                    info["mlflow_run_id"] = track(info)
+                except Exception as exc:
+                    console.print(f"MLflow tracking pending: {exc}", markup=False)
             atomic_write_text(output / "training_info.json", json.dumps(info, indent=2, allow_nan=False) + "\n")
             scratch = output / "trainer_output"
             if scratch.exists():

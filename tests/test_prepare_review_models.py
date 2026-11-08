@@ -40,7 +40,7 @@ def test_existing_work_path_is_refused(tmp_path, monkeypatch, existing):
     def unexpected_network(*args, **kwargs):
         pytest.fail("Existing work must be refused before network access")
 
-    monkeypatch.setattr(prepare_review_models.httpx, "Client", unexpected_network)
+    monkeypatch.setattr(prepare_review_models, "pilot_rows", unexpected_network)
     with pytest.raises(SystemExit, match="Review work path already exists"):
         prepare_review_models.main()
     for path, data in saved_files.items():
