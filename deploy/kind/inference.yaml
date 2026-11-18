@@ -1,0 +1,22 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: inference}
+spec:
+  replicas: 0
+  strategy: {rollingUpdate: {maxUnavailable: 0, maxSurge: 1}}
+  selector: {matchLabels: {app: inference}}
+  template:
+    metadata: {labels: {app: inference}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000}
+      containers:
+        - name: inference
+          image: aethel-release:local
+          envFrom: [{configMapRef: {name: aethel-settings}}]
+          env: [{name: MODEL_VERSION, value: "0"}]
+          resources:
+            requests: {cpu: 200m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1600Mi}
+          startupProbe: {httpGet: {path: /readyz, port: 8080}, periodSeconds: 3, failureThreshold: 100}
+          readinessProbe: {httpGet: {path: /readyz, port: 8080}, periodSeconds: 3}
+          livenessProbe: {httpGet: {path: /healthz, port: 8080}, periodSeconds: 10}

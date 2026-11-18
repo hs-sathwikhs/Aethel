@@ -179,6 +179,7 @@ Thumbs.db
 !contracts/package.json
 !contracts/package-lock.json
 !aethel/provenance/contracts/AethelCheckpoint.json
+!templates/classifier/cookiecutter.json
 *.pkl
 *.pickle
 

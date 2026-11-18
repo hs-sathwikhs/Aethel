@@ -3,6 +3,7 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
 
 jobs:
   # The VCS core is pure stdlib. This job installs no fastapi and no torch, so
@@ -104,3 +105,60 @@ jobs:
         run: python -m pip install -e '.[dev,hub,provenance-test,fonts]'
       - name: Test contract execution, mirrors, and dashboard integration
         run: pytest tests/test_provenance_chain.py tests/test_provenance_ipfs.py tests/test_provenance_hub.py tests/test_hub_credentials.py
+
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the CPU image and check a packaged model
+        run: |
+          docker build --target release -t aethel-release:check .
+          docker run --rm -v "$PWD/tests:/test-run/tests:ro" -w /test-run -e HF_HUB_OFFLINE=1 \
+            aethel-release:check sh -ec 'pip install --user "pytest>=8,<9" && python -m pytest -q -p no:cacheprovider tests/test_release.py'
+          docker run --rm -v "$PWD/deploy/monitoring:/rules:ro" -w /rules --entrypoint /bin/promtool \
+            prom/prometheus:v3.5.0 test rules test.yml
+      - name: Install kind
+        if: github.event_name == 'workflow_dispatch'
+        uses: helm/kind-action@v1
+        with:
+          install_only: true
+      - name: Measure promotion and rollback on kind
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          export AETHEL_HUB_TOKEN=$(openssl rand -hex 32)
+          echo "::add-mask::$AETHEL_HUB_TOKEN"
+          bash scripts/deploy-kind.sh
+          kind get kubeconfig --name aethel > "$RUNNER_TEMP/aethel.kubeconfig"
+          kubectl --context kind-aethel -n aethel port-forward svc/mlflow 15000:5000 &
+          kubectl --context kind-aethel -n aethel port-forward svc/hub 18000:8000 &
+          trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused -fsS http://127.0.0.1:15000/health
+          docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
+            -v "$(command -v kubectl):/usr/local/bin/kubectl:ro" \
+            -v "$RUNNER_TEMP/aethel.kubeconfig:/tmp/kubeconfig:ro" -e KUBECONFIG=/tmp/kubeconfig \
+            -e AETHEL_HUB_TOKEN -e AETHEL_HUB_URL=http://127.0.0.1:18000 \
+            -e MLFLOW_TRACKING_URI=http://127.0.0.1:15000 -e OMP_NUM_THREADS=3 \
+            aethel-release:check bash scripts/verify-release.sh
+      - name: Check a fresh generated project against the release
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          pipx install cookiecutter==2.7.1
+          kubectl --context kind-aethel -n aethel port-forward svc/inference 18080:8080 &
+          trap 'kill $! 2>/dev/null || true' EXIT
+          curl --retry 20 --retry-connrefused -fsS http://127.0.0.1:18080/readyz
+          start=$(date +%s%N)
+          cookiecutter templates/classifier --no-input --output-dir "$RUNNER_TEMP"
+          make -s -C "$RUNNER_TEMP/sentiment-pilot" predict > .demo/release/onboarding.json
+          echo "Generated project to first prediction: $(( ($(date +%s%N) - start) / 1000000 )) ms" >> "$GITHUB_STEP_SUMMARY"
+          python -c 'import json; load=lambda p: json.load(open(".demo/release/"+p)); assert load("onboarding.json")["commit"] == load("restored.json")["commit"]'
+      - uses: actions/upload-artifact@v4
+        if: always() && github.event_name == 'workflow_dispatch'
+        with:
+          name: release-evidence
+          include-hidden-files: true
+          path: |
+            .demo/release/*.json
+            .demo/release/traffic.log
+            .demo/release/previous-gate.log
+          if-no-files-found: ignore

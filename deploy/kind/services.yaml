@@ -1,0 +1,81 @@
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: aethel-settings}
+data:
+  MODEL_NAME: aethel-sst2
+  MLFLOW_TRACKING_URI: http://mlflow:5000
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: mlflow-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 3Gi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: hub-data}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 1Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: mlflow}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: mlflow}}
+  template:
+    metadata: {labels: {app: mlflow}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: mlflow
+          image: aethel-release:local
+          command: [mlflow, server]
+          args: [--host, 0.0.0.0, --port, "5000", --workers, "1",
+                 --backend-store-uri, "sqlite:////data/mlflow.db", --artifacts-destination,
+                 /data/artifacts, --allowed-hosts, "mlflow:5000,localhost:*,127.0.0.1:*"]
+          readinessProbe: {tcpSocket: {port: 5000}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: mlflow-data}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: mlflow}
+spec:
+  selector: {app: mlflow}
+  ports: [{port: 5000}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: hub}
+spec:
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: hub}}
+  template:
+    metadata: {labels: {app: hub}}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 1000, fsGroup: 1000}
+      containers:
+        - name: hub
+          image: aethel-hub:local
+          envFrom: [{secretRef: {name: hub-auth}}]
+          env: [{name: AETHEL_HUB_DATA, value: /data}]
+          readinessProbe: {httpGet: {path: /api/v1/health, port: 8000}}
+          volumeMounts: [{name: data, mountPath: /data}]
+      volumes: [{name: data, persistentVolumeClaim: {claimName: hub-data}}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: hub}
+spec:
+  selector: {app: hub}
+  ports: [{port: 8000}]
+---
+apiVersion: v1
+kind: Service
+metadata: {name: inference}
+spec:
+  selector: {app: inference}
+  ports: [{port: 8080}]

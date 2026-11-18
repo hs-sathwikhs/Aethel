@@ -1,0 +1,21 @@
+rule_files: [rules.yml]
+evaluation_interval: 5s
+tests:
+  - interval: 5s
+    input_series:
+      - series: 'aethel_input_texts_total{job="inference",instance="pod",length="long"}'
+        values: '0+9x36'
+      - series: 'aethel_input_texts_total{job="inference",instance="pod",length="short"}'
+        values: '0+1x36'
+      - series: 'aethel_training_long_text_rate{job="inference",instance="pod"}'
+        values: '0.2+0x36'
+    alert_rule_test:
+      - eval_time: 10s
+        alertname: AethelInputLengthShift
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: AethelInputLengthShift
+        exp_alerts:
+          - exp_labels: {job: inference, instance: pod}
+            exp_annotations:
+              summary: Input texts of at least 128 characters differ from the training rate by over 20 points.

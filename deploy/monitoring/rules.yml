@@ -1,0 +1,14 @@
+groups:
+  - name: input-length
+    rules:
+      - alert: AethelInputLengthShift
+        expr: |
+          abs(
+            sum without(length) (increase(aethel_input_texts_total{length="long"}[2m]))
+            / sum without(length) (increase(aethel_input_texts_total[2m]))
+            - aethel_training_long_text_rate
+          ) > 0.20
+          and sum without(length) (increase(aethel_input_texts_total[2m])) >= 50
+        for: 15s
+        annotations:
+          summary: Input texts of at least 128 characters differ from the training rate by over 20 points.

@@ -1,0 +1,7 @@
+*
+!README.md
+!pyproject.toml
+!aethel/
+!hub/
+**/__pycache__
+**/*.pyc

@@ -103,3 +103,83 @@ Keep the database, objects, refs, `log.jsonl`, and `anchors.jsonl` together. An 
 requires a coherent object, ref, and log snapshot plus a SQLite backup. Store the worker
 environment and trusted chain configuration separately. After restoring, rehash the objects
 and verify the anchored prefix against the configured RPC.
+
+## Model releases
+
+Use Python 3.13, Docker, kind and kubectl for the local pilot. Run the commands from the
+checkout root in an activated virtual environment. The two CPU images contain the Hub and
+the release runtime. MLflow and inference use the same release image.
+
+```bash
+python -m pip install 'torch==2.15.0' --index-url https://download.pytorch.org/whl/cpu
+python -m pip install -e '.[ml,hub,release]'
+bash scripts/deploy-kind.sh
+```
+
+In two separate terminals, forward the control services:
+
+```bash
+kubectl --context kind-aethel -n aethel port-forward svc/mlflow 15000:5000
+kubectl --context kind-aethel -n aethel port-forward svc/hub 18000:8000
+```
+
+In the first terminal, run the complete pilot on a fresh cluster:
+
+```bash
+export MLFLOW_TRACKING_URI=http://127.0.0.1:15000
+export AETHEL_HUB_URL=http://127.0.0.1:18000
+export AETHEL_HUB_TOKEN="$(kubectl --context kind-aethel -n aethel get secret hub-auth -o jsonpath='{.data.AETHEL_HUB_TOKEN}' | base64 -d)"
+bash scripts/verify-release.sh
+```
+
+The script trains two seeds, publishes the snapshots to the Hub, verifies promotion and
+rollback, and checks registry and Hub persistence across pod restarts. It writes responses
+and the benchmark to `.demo/release/`. Restart the port-forwards after the persistence check.
+The manually dispatched CI workflow runs the same pilot on its own kind cluster.
+
+### Release contract
+
+1. Training records the base SHA, split fingerprint, parameters and metrics in MLflow when
+   `MLFLOW_TRACKING_URI` is set. Committing links the run to an immutable Aethel digest.
+2. From the model repository, run `aethel promote <digest> --name aethel-sst2`. Validation
+   accuracy and macro-F1 must each reach 0.80. For replacement, each can drop at most 0.005
+   against the champion on the identical validation specification. A retry returns the same
+   registered version. The command prints its number.
+3. Each pyfunc package carries the pinned base and tokenizer, safetensors adapter, label
+   mapping, input signature and runtime versions. It accepts a string column named `text`
+   and returns `label` and `score`. Evaluation and serving share the model loader.
+4. Run `python scripts/rollout.py VERSION` from the project checkout with the forwarded
+   tracking URI. The Deployment starts two replicas using the numbered version. A prediction
+   through the Kubernetes Service must return that version and digest before the alias moves.
+5. Send `POST /v1/predict` with `{"texts":["A lovely film."]}`. Each request accepts 1 to 32
+   nonempty texts of up to 512 characters. The response includes the model name, version,
+   commit and a prediction per text. `/healthz`, `/readyz` and `/metrics` report process
+   health, loaded identity and Prometheus telemetry.
+
+### Recovery
+
+| Symptom | Action |
+| --- | --- |
+| Candidate misses a floor or exceeds the tolerance | Inspect the validation metrics in the run. Keep the serving version and train another candidate on the same split. |
+| Split fingerprints differ | Restore the original dataset, label mapping and split seed before comparing versions. |
+| Pods cannot load the version | Check `kubectl --context kind-aethel -n aethel logs deploy/inference` and the MLflow PVC. A failed rollout restores the previous deployment. |
+| A verified release needs to be restored | Run `python scripts/rollout.py PREVIOUS_VERSION --rollback`. A Service prediction verifies the restored identity. |
+| A rollout was killed midway | Compare Deployment version and registry alias, recover the last verified version, and clear `aethel-rollout-lock` only after confirming its owner has stopped. |
+
+The benchmark sends independent requests from the Hub pod to the inference Service. Its
+latency percentiles cover successful predictions. The report also records errors, versions,
+concurrency and successful throughput. Local kind timings describe that machine and workload.
+
+### Developer template and input monitoring
+
+With an endpoint running, forward `svc/inference` to `18080:8080` in the `aethel` namespace.
+Run `pipx run --spec cookiecutter==2.7.1 cookiecutter templates/classifier --no-input`, then
+`make -s -C sentiment-pilot predict`. A generated project also provides a training config
+for a labeled `reviews.csv` and targets for initialization, training and registration.
+CI times template generation through the first verified prediction with prerequisites installed.
+
+The pilot installs Prometheus with `kubectl --context kind-aethel apply -k deploy/monitoring`.
+It scrapes each inference pod separately. The input alert compares the share of texts at least
+128 characters long with that package's training reference. It fires after a difference greater
+than 20 percentage points persists for 15 seconds, with at least 50 observations in two minutes.
+The pilot submits a shifted batch and saves the firing alert to `drift.json`.
