@@ -35,8 +35,8 @@ def rollout(version, rollback=False):
     else:
         check_gate(candidate.tags, previous.tags if previous else None)
     deployment = json.loads(kube("get", "deploy", "inference", "-o", "json"))["spec"]
-    env = deployment["template"]["spec"]["containers"][0]["env"]
-    old_version = next(item["value"] for item in env if item["name"] == "MODEL_VERSION")
+    env = deployment["template"]["spec"]["containers"][0].get("env", [])
+    old_version = next((item["value"] for item in env if item["name"] == "MODEL_VERSION"), "0")
     try:
         deploy(version, 2)
         probe = ("import httpx; print(httpx.post('http://inference:8080/v1/predict', "

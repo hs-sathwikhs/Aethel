@@ -30,12 +30,13 @@ for _ in {1..60}; do
 done
 grep -q 'First batch finished' "$pilot/traffic.log"
 python "$root/scripts/rollout.py" "$second" > "$pilot/second.json"
-wait "$traffic"
+traffic_status=0
+wait "$traffic" || traffic_status=$?
 trap - EXIT
 if ! aethel promote "${snapshots[0]}" > "$pilot/previous-gate.log" 2>&1; then
   grep 'Gate rejected' "$pilot/previous-gate.log"
 fi
-python - "$first" "$second" <<'PY'
+python - "$first" "$second" <<'PY' || traffic_status=1
 import json, sys
 report = json.load(open("../benchmark.json"))
 assert set(sys.argv[1:]) == set(report["versions"]) and not report["errors"], report
@@ -86,3 +87,4 @@ model = get("http://mlflow:5000/api/2.0/mlflow/registered-models/alias?name=aeth
 assert str(model["model_version"]["version"]) == sys.argv[1]
 assert get("http://hub:8000/api/v1/repos/distilbert-sst2")["branches"]["main"] == sys.argv[2]
 PY
+exit "$traffic_status"

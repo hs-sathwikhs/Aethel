@@ -18,11 +18,14 @@ if ! "${k[@]}" get secret hub-auth >/dev/null 2>&1; then
     "${k[@]}" create secret generic hub-auth --from-file=AETHEL_HUB_TOKEN=/dev/stdin
 fi
 sed "s/:local/:$tag/g" deploy/kind/services.yaml | "${k[@]}" apply -f -
-if ! "${k[@]}" get deploy inference >/dev/null 2>&1; then
-  sed "s/:local/:$tag/g" deploy/kind/inference.yaml | "${k[@]}" create -f -
+inference=$(sed "s/:local/:$tag/g" deploy/kind/inference.yaml)
+if "${k[@]}" get deploy inference >/dev/null 2>&1; then
+  # The release command owns the replica count and model version.
+  printf '%s\n' "$inference" | "${k[@]}" apply -f -
 else
-  "${k[@]}" set image deployment/inference "inference=aethel-release:$tag"
+  printf '%s\n' "$inference" | kubectl patch --local -f - --type merge -p '{"spec":{"replicas":0}}' -o yaml |
+    "${k[@]}" create -f -
 fi
-for service in mlflow hub; do
+for service in mlflow hub inference; do
   "${k[@]}" rollout status "deployment/$service" --timeout=5m
 done

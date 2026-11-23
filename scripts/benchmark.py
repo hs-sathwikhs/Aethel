@@ -21,7 +21,7 @@ def predict(url):
             version = json.load(response)["version"]
         return time.monotonic() - start, version
     except (OSError, ValueError, KeyError) as exc:
-        return None, type(exc).__name__
+        return None, type(getattr(exc, "reason", exc)).__name__
 
 
 def main():
