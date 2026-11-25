@@ -6,6 +6,22 @@ pilot=${1:-"$root/.demo/release"}
 mkdir -p "$pilot"
 pilot=$(cd "$pilot" && pwd)
 k=(kubectl --context kind-aethel -n aethel)
+wait_for_services() {
+  # A ready pod can precede Service routing from the client.
+  "${k[@]}" exec -i deploy/hub -- python - "$@" <<'PY'
+import sys, time
+from urllib.request import urlopen
+for url in sys.argv[1:]:
+    for attempt in range(30):
+        try:
+            with urlopen(url, timeout=3):
+                break
+        except OSError:
+            if attempt == 29:
+                raise
+            time.sleep(1)
+PY
+}
 if [[ ! -f "$pilot/models.json" ]]; then
   started=$(date +%s)
   python "$root/scripts/prepare_review_models.py" --dir "$pilot" --samples 5000 --epochs 2
@@ -46,6 +62,7 @@ python "$root/scripts/rollout.py" "$first" --rollback > "$pilot/rollback.json"
 python "$root/scripts/rollout.py" "$second" > "$pilot/restored.json"
 "${k[@]}" apply -k "$root/deploy/monitoring"
 "${k[@]}" rollout status deploy/prometheus --timeout=4m
+wait_for_services http://prometheus:9090/-/ready
 "${k[@]}" exec -i deploy/hub -- python - > "$pilot/drift.json" <<'PY'
 import json, time, urllib.request
 def get(path):
@@ -78,13 +95,16 @@ PY
 for service in mlflow hub; do
   "${k[@]}" rollout status "deploy/$service" --timeout=5m
 done
-"${k[@]}" exec -i deploy/hub -- python - "$second" "${snapshots[1]}" <<'PY'
+wait_for_services http://mlflow:5000/health http://hub:8000/api/v1/health
+"${k[@]}" exec -i deploy/hub -- python - "$second" "${snapshots[1]}" > "$pilot/persistence.json" <<'PY'
 import json, sys, urllib.request
 def get(url):
     with urllib.request.urlopen(url, timeout=30) as reply:
         return json.load(reply)
 model = get("http://mlflow:5000/api/2.0/mlflow/registered-models/alias?name=aethel-sst2&alias=champion")
-assert str(model["model_version"]["version"]) == sys.argv[1]
-assert get("http://hub:8000/api/v1/repos/distilbert-sst2")["branches"]["main"] == sys.argv[2]
+version = str(model["model_version"]["version"])
+snapshot = get("http://hub:8000/api/v1/repos/distilbert-sst2")["branches"]["main"]
+assert (version, snapshot) == tuple(sys.argv[1:])
+print(json.dumps({"champion_version": version, "hub_snapshot": snapshot}))
 PY
 exit "$traffic_status"

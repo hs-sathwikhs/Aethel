@@ -150,7 +150,9 @@ jobs:
           start=$(date +%s%N)
           cookiecutter templates/classifier --no-input --output-dir "$RUNNER_TEMP"
           make -s -C "$RUNNER_TEMP/sentiment-pilot" predict > .demo/release/onboarding.json
-          echo "Generated project to first prediction: $(( ($(date +%s%N) - start) / 1000000 )) ms" >> "$GITHUB_STEP_SUMMARY"
+          elapsed_ms=$(( ($(date +%s%N) - start) / 1000000 ))
+          echo "{\"template_to_first_prediction_ms\":$elapsed_ms}" > .demo/release/onboarding-time.json
+          echo "Generated project to first prediction: $elapsed_ms ms" >> "$GITHUB_STEP_SUMMARY"
           python -c 'import json; load=lambda p: json.load(open(".demo/release/"+p)); assert load("onboarding.json")["commit"] == load("restored.json")["commit"]'
       - uses: actions/upload-artifact@v4
         if: always() && github.event_name == 'workflow_dispatch'
