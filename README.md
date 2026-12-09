@@ -7,7 +7,8 @@ base-model revision. Use the CLI to branch experiments, compare effective LoRA w
 and share hash-verified history through a self-hosted Hub.
 
 The optional release workflow links a measured snapshot to MLflow, packages the adapter with
-its exact base and tokenizer, and serves a numbered model version through FastAPI.
+its exact base and tokenizer, and serves a numbered model version through FastAPI on Kubernetes.
+[SST-2 pilot and rollout measurements](#sst-2-pilot)
 
 ## Quick start
 
@@ -75,9 +76,11 @@ flowchart LR
 
 ## SST-2 pilot
 
-Two DistilBERT LoRA adapters used the same 5,000 distinct labeled examples from the SST-2
-training corpus, with 3,002 for training, 999 for validation and 999 reserved for final testing.
-The base revision, dataset fingerprint and split membership are recorded with each snapshot.
+### Local evaluation
+
+In the local pilot, two DistilBERT LoRA adapters used the same 5,000 distinct labeled examples
+from the SST-2 training corpus, with 3,002 for training, 999 for validation and 999 reserved
+for final testing. Each snapshot records the base revision, dataset fingerprint and split membership.
 
 | Training seed | Validation accuracy | Validation macro-F1 |
 | --- | ---: | ---: |
@@ -85,9 +88,10 @@ The base revision, dataset fingerprint and split membership are recorded with ea
 | 43 | 87.59% | 0.8746 |
 
 The training-majority classifier scored 55.16% accuracy and 0.3555 macro-F1 on validation.
-Seed 43 was selected on validation. On the reserved test subset it scored **86.49% accuracy
-and 0.8638 macro-F1**. The test split was scored once, after selection. Reproduce the training
-with `python scripts/prepare_review_models.py --dir .demo/release --samples 5000 --epochs 2`.
+Seed 43 was selected on validation. It classified **864 of 999** reserved test examples correctly
+(**86.49% accuracy, 0.8638 macro-F1**). The test split was scored once, after selection. To
+reproduce training, choose a fresh directory and run
+`python scripts/prepare_review_models.py --dir .demo/sst2-pilot --samples 5000 --epochs 2`.
 
 One request to `POST /v1/predict` on local registry version 2 returned snapshot
 `3f5e1bb7874bb0396c43273a827adc2d0099dd405ce1db16e09418c71951eb0c` and these predictions:
@@ -96,6 +100,28 @@ One request to `POST /v1/predict` on local registry version 2 returned snapshot
 | --- | --- | ---: |
 | A thoughtful film with terrific performances. | positive | 0.9997 |
 | The plot was tedious and the acting was dreadful. | negative | 0.9920 |
+
+### Kubernetes rollout
+
+The manual CI run on December 9, 2026 tested source commit `8118b9c` on a hosted kind cluster
+with an AMD EPYC 7763 runner. During promotion from version 1 to 2, the Hub pod sent the same
+short input (`A lovely film.`) through the inference Service at concurrency 8, with one text
+per request and no retries. Latency percentiles cover successful requests.
+[CI run #11](https://github.com/hs-sathwikhs/Aethel/actions/runs/48225448853)
+
+| Requests | Failures | p50 | p95 | Successful requests/s |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,000 | 0 | 100.2 ms | 197.2 ms | 43.2 |
+
+Version 1 answered 856 benchmark requests and version 2 answered 144.
+After rollback, restoration and pod restarts, the MLflow champion was version 2 and the Hub
+branch still pointed to its snapshot. Deliberately long texts triggered the
+`AethelInputLengthShift` alert.
+
+On the provisioned cluster, training both seeds through the first served prediction took
+20 minutes 5 seconds. With Cookiecutter installed and inference already running, generating
+a project and obtaining its first prediction took 373 ms. The response matched the restored
+version and snapshot. [Release evidence](https://github.com/hs-sathwikhs/Aethel/actions/runs/48225448853/artifacts/16248901502)
 
 ## Development
 
